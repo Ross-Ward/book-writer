@@ -2,3 +2,4 @@ streamlit>=1.24.0
 transformers>=4.30.0
 torch>=2.0.0
 fpdf2>=2.7.0
+DejaVuSansCondensed.ttf` font file in working directory
