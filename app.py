@@ -1,5 +1,6 @@
 import streamlit as st
 from transformers import pipeline, AutoModelForCausalLM, AutoTokenizer
+import wikipediaapi as wikipedia
 import torch
 from fpdf import FPDF
 from PIL import Image, ImageDraw, ImageFont
@@ -49,7 +50,7 @@ class BookMetadata:
 class ResearchEngine:
     def __init__(self):
         self.arxiv_client = arxiv.Client()
-        self.wikipedia = wikipedia
+        self.wikipedia = wikipedia.Wikipedia('en')
         
     def gather_research(self, topic: str, depth: int = 3) -> Dict[str, Any]:
         research_data = {}
@@ -69,10 +70,12 @@ class ResearchEngine:
         
         # Gather Wikipedia information
         try:
-            wiki_content = self.wikipedia.summary(topic, sentences=depth*3)
+            page = self.wikipedia.page(topic)
+            wiki_content = page.summary[:(depth * 500)]  # Get proportional content based on depth
             research_data["wikipedia"] = wiki_content
         except:
             logger.warning(f"Could not fetch Wikipedia content for {topic}")
+            research_data["wikipedia"] = ""
             
         return research_data
 
