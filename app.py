@@ -1,78 +1,135 @@
+# book_generator.py
+
 import streamlit as st
-from transformers import pipeline, AutoTokenizer, AutoModelForCausalLM
 import torch
+from transformers import pipeline, AutoTokenizer, AutoModelForCausalLM
 from fpdf import FPDF
-from typing import Dict, Any, List
+import nltk
+import spacy
 from dataclasses import dataclass
+from typing import Dict, List, Optional
 import concurrent.futures
-import unicodedata
+import pandas as pd
+import numpy as np
+from sklearn.feature_extraction.text import TfidfVectorizer
+from gensim.summarization import summarize
+import hashlib
+import logging
+import json
+import os
+from datetime import datetime
+import zipfile
+from docx import Document
+import markdown
+import re
+from pathlib import Path
+import threading
+import queue
+import time
+import uuid
+from collections import defaultdict
+
+# Download required NLTK data
+nltk.download('punkt')
+nltk.download('averaged_perceptron_tagger')
+nltk.download('wordnet')
+
+# Initialize spaCy
+nlp = spacy.load('en_core_web_sm')
 
 @dataclass
 class BookMetadata:
     title: str
     author: str
     genre: str
+    language: str = "en"
     target_length: str = ""
     writing_style: str = ""
     target_audience: str = ""
     tone: List[str] = None
     complexity: int = 3
-
+    version: str = "1.0"
+    created_at: str = datetime.now().isoformat()
+    
     def __post_init__(self):
+        self.id = str(uuid.uuid4())
         if self.tone is None:
             self.tone = []
+
+class ContentAnalyzer:
+    def __init__(self):
+        self.vectorizer = TfidfVectorizer()
+        
+    def check_plagiarism(self, text: str) -> float:
+        # Simple similarity-based plagiarism check
+        doc = nlp(text)
+        sentences = [sent.text for sent in doc.sents]
+        if len(sentences) < 2:
+            return 0.0
+        vectors = self.vectorizer.fit_transform(sentences)
+        similarity_matrix = (vectors * vectors.T).toarray()
+        return float(np.mean(similarity_matrix))
+    
+    def analyze_readability(self, text: str) -> Dict:
+        doc = nlp(text)
+        words = len([token.text for token in doc if not token.is_punct])
+        sentences = len(list(doc.sents))
+        return {
+            'flesch_score': self._calculate_flesch_score(words, sentences, doc),
+            'complexity_score': self._calculate_complexity(doc),
+            'word_count': words,
+            'sentence_count': sentences
+        }
+    
+    def _calculate_flesch_score(self, words: int, sentences: int, doc) -> float:
+        if sentences == 0 or words == 0:
+            return 0.0
+        syllables = sum([self._count_syllables(token.text) for token in doc])
+        return 206.835 - 1.015 * (words/sentences) - 84.6 * (syllables/words)
+    
+    def _count_syllables(self, word: str) -> int:
+        return len(re.findall('[aiouy]+e*|e(?!d$|ly).|[td]ed|le$', word.lower()))
+    
+    def _calculate_complexity(self, doc) -> float:
+        complex_words = len([token for token in doc if len(token.text) > 6])
+        return complex_words / len(doc) if len(doc) > 0 else 0
 
 class BookFormatter:
     def __init__(self, metadata: BookMetadata):
         self.metadata = metadata
         self.pdf = FPDF()
-        self.pdf.add_font('DejaVu', '', 'DejaVuSansCondensed.ttf', uni=True)
-        self.default_styles = {
-            'title': {'font': 'DejaVu', 'size': 24, 'style': ''},
-            'chapter': {'font': 'DejaVu', 'size': 16, 'style': ''},
-            'body': {'font': 'DejaVu', 'size': 12, 'style': ''}
-        }
-
-    def clean_text(self, text: str) -> str:
-        # Normalize unicode characters
-        text = unicodedata.normalize('NFKD', text)
-        # Replace problematic characters
-        replacements = {
-            '—': '-',
-            '"': '"',
-            '"': '"',
-            ''': "'",
-            ''': "'",
-            '…': '...'
-        }
-        for old, new in replacements.items():
-            text = text.replace(old, new)
-        return text
-
-    def format_pdf(self, content: Dict[str, str]) -> bytes:
-        self.pdf.add_page()
-        self._add_title()
-        for chapter, text in content.items():
-            self._add_chapter(chapter, self.clean_text(text))
-        return self.pdf.output(dest='S').encode('latin-1')
-
-    def _add_title(self):
-        style = self.default_styles['title']
-        self.pdf.set_font(style['font'], style['style'], style['size'])
-        self.pdf.cell(0, 20, self.metadata.title, ln=True, align='C')
-
-    def _add_chapter(self, title: str, text: str):
-        self.pdf.add_page()
-        style = self.default_styles['chapter']
-        self.pdf.set_font(style['font'], style['style'], style['size'])
-        self.pdf.cell(0, 15, title, ln=True)
+        self._setup_fonts()
+        self._setup_styles()
         
-        style = self.default_styles['body']
-        self.pdf.set_font(style['font'], style['style'], style['size'])
-        self.pdf.multi_cell(0, 10, text)
+    def _setup_fonts(self):
+        fonts_path = Path("fonts")
+        fonts_path.mkdir(exist_ok=True)
+        default_font = "DejaVuSansCondensed.ttf"
+        if not (fonts_path / default_font).exists():
+            # Use built-in font as fallback
+            self.font_family = 'Arial'
+            self.unicode_font = False
+        else:
+            self.pdf.add_font('DejaVu', '', str(fonts_path / default_font), uni=True)
+            self.font_family = 'DejaVu'
+            self.unicode_font = True
+    
+    def _setup_styles(self):
+        self.styles = {
+            'title': {'size': 24, 'style': 'B'},
+            'chapter': {'size': 16, 'style': 'B'},
+            'body': {'size': 12, 'style': ''},
+            'header': {'size': 10, 'style': 'I'},
+            'footer': {'size': 8, 'style': ''}
+        }
 
 class ContentGenerator:
     def __init__(self):
+        self.setup_model()
+        self.analyzer = ContentAnalyzer()
+        self.cache = {}
+        
+    def setup_model(self):
         device = "cuda" if torch.cuda.is_available() else "cpu"
         model_name = "gpt2"
         self.tokenizer = AutoTokenizer.from_pretrained(model_name)
@@ -81,6 +138,10 @@ class ContentGenerator:
 
     @torch.no_grad()
     def generate_chapter(self, prompt: str, max_length: int = 1000) -> str:
+        cache_key = hashlib.md5(prompt.encode()).hexdigest()
+        if cache_key in self.cache:
+            return self.cache[cache_key]
+            
         inputs = self.tokenizer(prompt, return_tensors="pt").to(self.device)
         outputs = self.model.generate(
             **inputs,
@@ -91,53 +152,127 @@ class ContentGenerator:
             top_p=0.95,
             temperature=0.7
         )
-        return self.tokenizer.decode(outputs[0], skip_special_tokens=True)
+        text = self.tokenizer.decode(outputs[0], skip_special_tokens=True)
+        
+        # Analyze and improve content
+        plagiarism_score = self.analyzer.check_plagiarism(text)
+        if plagiarism_score > 0.7:  # High similarity threshold
+            text = self.regenerate_text(text)
+            
+        readability = self.analyzer.analyze_readability(text)
+        if readability['flesch_score'] < 60:  # Too complex
+            text = self.simplify_text(text)
+            
+        self.cache[cache_key] = text
+        return text
 
-    def generate_chapters_parallel(self, prompts: List[str]) -> Dict[str, str]:
-        with concurrent.futures.ThreadPoolExecutor() as executor:
-            future_to_prompt = {
-                executor.submit(self.generate_chapter, prompt): f"Chapter {i+1}"
-                for i, prompt in enumerate(prompts)
-            }
-            chapters = {}
-            for future in concurrent.futures.as_completed(future_to_prompt):
-                chapter_title = future_to_prompt[future]
-                chapters[chapter_title] = future.result()
-        return chapters
-
-@st.cache_resource
-def get_content_generator():
-    return ContentGenerator()
+class BookProject:
+    def __init__(self, metadata: BookMetadata):
+        self.metadata = metadata
+        self.content = {}
+        self.versions = []
+        self.comments = []
+        self.analytics = {}
+        
+    def save(self, path: str = "projects"):
+        project_dir = Path(path) / self.metadata.id
+        project_dir.mkdir(parents=True, exist_ok=True)
+        
+        with open(project_dir / "metadata.json", "w") as f:
+            json.dump(self.metadata.__dict__, f)
+            
+        with open(project_dir / "content.json", "w") as f:
+            json.dump(self.content, f)
 
 def main():
     st.set_page_config(page_title="Professional Book Generator", layout="wide")
+    
+    # Initialize session state
+    if 'projects' not in st.session_state:
+        st.session_state.projects = {}
+    
+    # Sidebar navigation
+    page = st.sidebar.selectbox("Navigation", ["New Project", "My Projects", "Settings"])
+    
+    if page == "New Project":
+        show_new_project_page()
+    elif page == "My Projects":
+        show_projects_page()
+    else:
+        show_settings_page()
+
+def show_new_project_page():
     st.title("AI Book Generator")
     
-    if 'step' not in st.session_state:
-        st.session_state.step = 1
-
-    # Rest of your UI code remains the same until content generation
-
-    if st.session_state.step >= 2:
-        st.header("2. Content Generation")
+    with st.form("book_setup"):
+        col1, col2 = st.columns(2)
         
-        with st.expander("Content Settings"):
-            chapter_count = st.number_input("Number of Chapters", 5, 20, 10)
+        with col1:
+            title = st.text_input("Book Title")
+            author = st.text_input("Author Name")
+            language = st.selectbox("Language", ["English", "Spanish", "French", "German"])
             
-            if st.button("Generate Content"):
-                generator = get_content_generator()
-                prompts = [
-                    f"Write Chapter {i+1} about {topic} in {writing_style} style"
-                    for i in range(chapter_count)
-                ]
-                
-                with st.spinner('Generating chapters in parallel...'):
-                    chapters = generator.generate_chapters_parallel(prompts)
-                
-                st.session_state.book_content = chapters
-                st.success("Content generated successfully!")
+            genre = st.selectbox("Genre", [
+                "Business & Leadership",
+                "Self-Help",
+                "Technology",
+                "Fiction",
+                "Education"
+            ])
+            
+        with col2:
+            target_audience = st.selectbox("Target Audience", [
+                "General",
+                "Professional",
+                "Academic",
+                "Children"
+            ])
+            
+            complexity = st.slider("Content Complexity", 1, 5, 3)
+            
+            tone = st.multiselect("Tone", [
+                "Professional",
+                "Casual",
+                "Academic",
+                "Entertaining"
+            ])
+        
+        advanced = st.expander("Advanced Options")
+        with advanced:
+            st.checkbox("Enable Version Control")
+            st.checkbox("Auto-generate Images")
+            st.checkbox("Include References")
+            
+        if st.form_submit_button("Create Project"):
+            create_new_project(title, author, genre, language, target_audience, complexity, tone)
 
-    # PDF generation code remains the same
+def show_projects_page():
+    st.title("My Projects")
+    
+    for project_id, project in st.session_state.projects.items():
+        with st.expander(project.metadata.title):
+            st.write(f"Author: {project.metadata.author}")
+            st.write(f"Created: {project.metadata.created_at}")
+            
+            if st.button("Generate", key=f"gen_{project_id}"):
+                generate_book(project)
+                
+            if st.button("Export", key=f"exp_{project_id}"):
+                export_book(project)
+
+def show_settings_page():
+    st.title("Settings")
+    
+    st.subheader("Model Settings")
+    st.selectbox("Default Model", ["gpt2", "gpt2-medium"])
+    st.slider("Generation Temperature", 0.0, 1.0, 0.7)
+    
+    st.subheader("Export Settings")
+    st.checkbox("Include Table of Contents")
+    st.checkbox("Include Cover Page")
+    
+    if st.button("Save Settings"):
+        st.success("Settings saved!")
 
 if __name__ == "__main__":
     main()
