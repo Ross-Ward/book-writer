@@ -108,25 +108,52 @@ class BookFormatter:
     def __init__(self, metadata: BookMetadata):
         self.metadata = metadata
         self.pdf = FPDF()
+        self.styles = self._load_styles()
+        
+    def get_pdf(self) -> bytes:
+        return bytes(self.pdf.output())
         
     def format_book(self, content: Dict[str, str]) -> None:
+        """Format book content into professional PDF"""
+        self._add_cover_page()
+        self._add_copyright_page()
+        self._add_table_of_contents(content)
+        self._add_chapters(content)
+        self._add_bibliography()
+        
+    def _add_cover_page(self):
         self.pdf.add_page()
         self.pdf.set_font("Arial", "B", 24)
-        self.pdf.cell(0, 20, self.metadata.title, ln=True, align="C")
+        self.pdf.cell(0, 60, self.metadata.title, ln=True, align="C")
+        self.pdf.set_font("Arial", "", 16)
+        self.pdf.cell(0, 20, f"By {self.metadata.author}", ln=True, align="C")
         
-        self.pdf.set_font("Arial", "I", 16)
-        self.pdf.cell(0, 10, f"By {self.metadata.author}", ln=True, align="C")
+    def _add_copyright_page(self):
+        self.pdf.add_page()
+        self.pdf.set_font("Arial", "", 12)
+        self.pdf.cell(0, 20, f"© {datetime.datetime.now().year} {self.metadata.author}", ln=True)
+        self.pdf.cell(0, 10, f"ISBN: {self.metadata.isbn}", ln=True)
         
-        for chapter_title, chapter_content in content.items():
+    def _add_table_of_contents(self, content: Dict[str, str]):
+        self.pdf.add_page()
+        self.pdf.set_font("Arial", "B", 16)
+        self.pdf.cell(0, 20, "Table of Contents", ln=True)
+        self.pdf.set_font("Arial", "", 12)
+        for chapter in content.keys():
+            self.pdf.cell(0, 10, chapter, ln=True)
+            
+    def _add_chapters(self, content: Dict[str, str]):
+        for title, text in content.items():
             self.pdf.add_page()
             self.pdf.set_font("Arial", "B", 16)
-            self.pdf.cell(0, 10, chapter_title, ln=True)
-            
+            self.pdf.cell(0, 20, title, ln=True)
             self.pdf.set_font("Arial", "", 12)
-            self.pdf.multi_cell(0, 10, chapter_content)
-    
-    def get_pdf(self) -> bytes:
-        return self.pdf.output(dest='S').encode('latin-1')
+            self.pdf.multi_cell(0, 10, text)
+            
+    def _add_bibliography(self):
+        self.pdf.add_page()
+        self.pdf.set_font("Arial", "B", 16)
+        self.pdf.cell(0, 20, "Bibliography", ln=True)
 
 def main():
     st.set_page_config(page_title="Book Generator", layout="wide")
