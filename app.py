@@ -1,13 +1,26 @@
 import streamlit as st
-from transformers import pipeline, GPT2TokenizerFast
+from transformers import pipeline
 import torch
 from fpdf import FPDF
-from PIL import Image
-import numpy as np
-import datetime
-import logging
-import yaml
 from typing import Dict, Any, List
+import yaml
+import logging
+from dataclasses import dataclass
+
+@dataclass
+class BookMetadata:
+    title: str
+    author: str
+    genre: str
+    target_length: str = ""
+    writing_style: str = ""
+    target_audience: str = ""
+    tone: List[str] = None
+    complexity: int = 3
+
+    def __post_init__(self):
+        if self.tone is None:
+            self.tone = []
 
 class BookFormatter:
     def __init__(self, metadata: BookMetadata):
@@ -18,19 +31,45 @@ class BookFormatter:
             'chapter': {'font': 'Arial', 'size': 16, 'style': 'B'},
             'body': {'font': 'Arial', 'size': 12, 'style': ''}
         }
-        
-    def _load_styles(self) -> dict:
-        return self.default_styles
+
+    def format_pdf(self, content: Dict[str, str]) -> bytes:
+        self.pdf.add_page()
+        self._add_title()
+        self._add_chapters(content)
+        return self.pdf.output(dest='S').encode('latin-1')
+
+    def _add_title(self):
+        style = self.default_styles['title']
+        self.pdf.set_font(style['font'], style['style'], style['size'])
+        self.pdf.cell(0, 20, self.metadata.title, ln=True, align='C')
+
+    def _add_chapters(self, content: Dict[str, str]):
+        style = self.default_styles['body']
+        self.pdf.set_font(style['font'], style['style'], style['size'])
+        for chapter, text in content.items():
+            self.pdf.add_page()
+            self._add_chapter_title(chapter)
+            self.pdf.multi_cell(0, 10, text)
+
+    def _add_chapter_title(self, title: str):
+        style = self.default_styles['chapter']
+        self.pdf.set_font(style['font'], style['style'], style['size'])
+        self.pdf.cell(0, 15, title, ln=True)
+
+class ContentGenerator:
+    def __init__(self):
+        self.generator = pipeline('text-generation', model='gpt2')
+
+    def generate_chapter(self, prompt: str, max_length: int = 1000) -> str:
+        return self.generator(prompt, max_length=max_length)[0]['generated_text']
 
 def main():
     st.set_page_config(page_title="Professional Book Generator", layout="wide")
-
     st.title("AI Book Generator")
     
     if 'step' not in st.session_state:
         st.session_state.step = 1
 
-    # Book Project Setup
     with st.form("book_setup"):
         st.header("1. Book Project Setup")
         
@@ -46,11 +85,7 @@ def main():
                 "Psychology & Social Sciences",
                 "History & Politics",
                 "Philosophy & Wisdom",
-                "Strategy & Power Dynamics",
-                "Technology & Future",
-                "Health & Wellness",
-                "Education & Learning",
-                "Fiction & Literature"
+                "Technology & Future"
             ])
             
             target_length = st.select_slider(
@@ -63,81 +98,72 @@ def main():
                 "Academic & Research-based",
                 "Narrative & Engaging",
                 "Professional & Authoritative",
-                "Philosophical & Thought-provoking",
-                "Conversational & Accessible",
-                "Technical & Detailed",
-                "Inspirational & Motivational"
+                "Conversational & Accessible"
             ])
             
             target_audience = st.selectbox("Target Audience", [
                 "Business Professionals",
                 "Academic Readers",
                 "General Adult Audience",
-                "Leaders & Executives",
-                "Students & Educators",
-                "Technical Experts",
-                "Beginners & Novices"
+                "Technical Experts"
             ])
             
             tone = st.multiselect("Desired Tone", [
                 "Professional",
                 "Friendly",
                 "Authoritative",
-                "Inspiring",
-                "Educational",
-                "Analytical",
-                "Practical"
+                "Educational"
             ])
             
             complexity = st.slider("Content Complexity", 1, 5, 3)
-            
-        advanced_options = st.expander("Advanced Options")
-        with advanced_options:
-            include_case_studies = st.checkbox("Include Case Studies")
-            include_research = st.checkbox("Include Academic Research")
-            include_examples = st.checkbox("Include Practical Examples")
-            include_exercises = st.checkbox("Include Exercises/Worksheets")
-            auto_citations = st.checkbox("Automatic Citations")
-            
+
         submitted = st.form_submit_button("Initialize Project")
-        if submitted:
-            st.session_state.book_metadata = BookMetadata(title, author, genre)
+        if submitted and title and author and genre:
+            st.session_state.book_metadata = BookMetadata(
+                title=title,
+                author=author,
+                genre=genre,
+                target_length=target_length,
+                writing_style=writing_style,
+                target_audience=target_audience,
+                tone=tone,
+                complexity=complexity
+            )
             st.session_state.step = 2
             st.success("Book project initialized!")
 
-    # Content Generation (only show if project is initialized)
     if st.session_state.step >= 2:
         st.header("2. Content Generation")
         
-        with st.expander("Content Settings", expanded=True):
-            col1, col2 = st.columns(2)
+        with st.expander("Content Settings"):
+            chapter_count = st.number_input("Number of Chapters", 5, 20, 10)
             
-            with col1:
-                chapter_count = st.number_input("Number of Chapters", 5, 20, 10)
-                research_depth = st.slider("Research Depth", 1, 5, 3)
+            if st.button("Generate Content"):
+                generator = ContentGenerator()
+                chapters = {}
+                progress = st.progress(0)
                 
-            with col2:
-                include_images = st.checkbox("Generate Chapter Images")
-                include_summaries = st.checkbox("Include Chapter Summaries")
+                for i in range(chapter_count):
+                    chapter_title = f"Chapter {i+1}"
+                    prompt = f"Write {chapter_title} about {topic} in {writing_style} style"
+                    chapters[chapter_title] = generator.generate_chapter(prompt)
+                    progress.progress((i + 1) / chapter_count)
+                
+                st.session_state.book_content = chapters
+                st.success("Content generated successfully!")
 
-        if st.button("Generate Content"):
-            # Content generation logic here
-            pass
-
-    # Export Options
     if hasattr(st.session_state, 'book_content'):
         st.header("3. Export Options")
         
-        col1, col2 = st.columns(2)
-        with col1:
-            if st.button("Generate PDF"):
-                # PDF generation logic here
-                pass
-                
-        with col2:
-            if st.button("Generate EPUB"):
-                # EPUB generation logic here
-                pass
+        if st.button("Generate PDF"):
+            formatter = BookFormatter(st.session_state.book_metadata)
+            pdf_bytes = formatter.format_pdf(st.session_state.book_content)
+            st.download_button(
+                "Download PDF",
+                pdf_bytes,
+                f"{st.session_state.book_metadata.title}.pdf",
+                "application/pdf"
+            )
 
 if __name__ == "__main__":
     main()
