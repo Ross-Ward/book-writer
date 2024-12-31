@@ -1,5 +1,7 @@
 # book_generator.py
-
+from sumy.parsers.plaintext import PlaintextParser
+from sumy.nlp.tokenizers import Tokenizer
+from sumy.summarizers.lsa import LsaSummarizer
 import streamlit as st
 import torch
 from transformers import pipeline, AutoTokenizer, AutoModelForCausalLM
