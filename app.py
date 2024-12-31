@@ -1,6 +1,5 @@
 import streamlit as st
 from transformers import pipeline, AutoModelForCausalLM, AutoTokenizer
-import wikipediaapi as wikipedia
 import torch
 from fpdf import FPDF
 from PIL import Image, ImageDraw, ImageFont
@@ -15,9 +14,7 @@ import yaml
 from typing import List, Dict, Any
 import logging
 from tqdm import tqdm
-import arxiv
 import wikipedia
-from scholarly import scholarly
 from pathlib import Path
 
 # Configure logging
@@ -49,54 +46,39 @@ class BookMetadata:
 
 class ResearchEngine:
     def __init__(self):
-        self.arxiv_client = arxiv.Client()
-        self.wikipedia = wikipedia.Wikipedia('en')
+        self.wikipedia = wikipedia
         
     def gather_research(self, topic: str, depth: int = 3) -> Dict[str, Any]:
         research_data = {}
         
-        # Gather academic papers
-        search = arxiv.Search(
-            query=topic,
-            max_results=depth,
-            sort_by=arxiv.SortCriterion.Relevance
-        )
-        
-        papers = list(search.results())
-        research_data["academic"] = [
-            {"title": paper.title, "summary": paper.summary}
-            for paper in papers
-        ]
-        
-        # Gather Wikipedia information
         try:
-            page = self.wikipedia.page(topic)
-            wiki_content = page.summary[:(depth * 500)]  # Get proportional content based on depth
+            wiki_content = self.wikipedia.summary(topic, sentences=depth*3)
             research_data["wikipedia"] = wiki_content
+            research_data["references"] = self.wikipedia.page(topic).references
         except:
             logger.warning(f"Could not fetch Wikipedia content for {topic}")
             research_data["wikipedia"] = ""
+            research_data["references"] = []
             
         return research_data
 
 class ContentGenerator:
     def __init__(self):
-        # Initialize free models
-        self.model_name = "facebook/opt-1.3b"  # Smaller but effective model
+        self.model_name = "gpt2"  # Using GPT-2 as it's free and readily available
         self.tokenizer = AutoTokenizer.from_pretrained(self.model_name)
-        self.model = AutoModelForCausalLM.from_pretrained(self.model_name)
-        
-        # Initialize text generation pipeline
         self.generator = pipeline(
             "text-generation",
-            model=self.model,
+            model=self.model_name,
             tokenizer=self.tokenizer,
             device="cuda" if torch.cuda.is_available() else "cpu"
         )
         
     def generate_chapter_outline(self, topic: str, research_data: Dict[str, Any]) -> List[str]:
-        prompt = self._create_outline_prompt(topic, research_data)
-        
+        prompt = f"Create a book outline about {topic} with 5 chapters:\n\n"
+        wiki_content = research_data.get("wikipedia", "")
+        if wiki_content:
+            prompt += f"Based on this research:\n{wiki_content[:500]}\n\n"
+            
         response = self.generator(
             prompt,
             max_length=500,
@@ -107,109 +89,68 @@ class ContentGenerator:
         return self._parse_outline(response)
         
     def generate_chapter_content(self, chapter_title: str, outline: str, style: str) -> str:
-        prompt = self._create_chapter_prompt(chapter_title, outline, style)
+        prompt = f"Write a chapter titled '{chapter_title}' in {style} style.\n\n"
         
         response = self.generator(
             prompt,
-            max_length=2000,
+            max_length=1000,
             num_return_sequences=1,
             temperature=0.8
         )[0]['generated_text']
         
         return response
         
-    def _create_outline_prompt(self, topic: str, research_data: Dict[str, Any]) -> str:
-        academic_summaries = "\n".join(
-            [paper["summary"] for paper in research_data["academic"]]
-        )
-        wiki_content = research_data.get("wikipedia", "")
-        
-        return f"""Based on this research:
-        
-Academic papers:
-{academic_summaries}
-
-Wikipedia content:
-{wiki_content}
-
-Create a detailed chapter outline for a book about {topic}. Format as:
-Chapter 1: [Title]
-- Key point 1
-- Key point 2
-
-Chapter 2: [Title]
-..."""
-        
     def _parse_outline(self, response: str) -> List[str]:
-        chapters = re.findall(r"Chapter \d+: (.+?)(?=Chapter \d+:|$)", response, re.DOTALL)
-        return [chapter.strip() for chapter in chapters]
+        chapters = re.findall(r"Chapter \d+:?\s*(.+?)(?=Chapter \d+|$)", response, re.DOTALL)
+        return [chapter.strip() for chapter in chapters if chapter.strip()]
 
-    def _create_chapter_prompt(self, chapter_title: str, outline: str, style: str) -> str:
-        return f"""Write a detailed chapter titled "{chapter_title}"
-Style: {style}
-Outline:
-{outline}
-
-Begin chapter:"""
-
-# Rest of the classes (BookFormatter, AmazonKDPInterface) remain the same
+class BookFormatter:
+    def __init__(self, metadata: BookMetadata):
+        self.metadata = metadata
+        self.pdf = FPDF()
+        
+    def format_book(self, content: Dict[str, str]) -> None:
+        self.pdf.add_page()
+        self.pdf.set_font("Arial", "B", 24)
+        self.pdf.cell(0, 20, self.metadata.title, ln=True, align="C")
+        
+        self.pdf.set_font("Arial", "I", 16)
+        self.pdf.cell(0, 10, f"By {self.metadata.author}", ln=True, align="C")
+        
+        for chapter_title, chapter_content in content.items():
+            self.pdf.add_page()
+            self.pdf.set_font("Arial", "B", 16)
+            self.pdf.cell(0, 10, chapter_title, ln=True)
+            
+            self.pdf.set_font("Arial", "", 12)
+            self.pdf.multi_cell(0, 10, chapter_content)
+    
+    def get_pdf(self) -> bytes:
+        return self.pdf.output(dest='S').encode('latin-1')
 
 def main():
-    st.set_page_config(page_title="Professional Book Generator", layout="wide")
+    st.set_page_config(page_title="Book Generator", layout="wide")
     
-    # Apply custom CSS
-    st.markdown("""
-        <style>
-        .main { background-color: #f5f5f5; }
-        .stButton button {
-            background-color: #007bff;
-            color: white;
-            border-radius: 5px;
-            padding: 10px 20px;
-        }
-        </style>
-    """, unsafe_allow_html=True)
+    st.title("AI Book Generator")
     
-    st.title("Professional AI Book Generator (Free Version)")
-    
-    # Initialize session state
     if 'book_metadata' not in st.session_state:
         st.session_state.book_metadata = None
     
-    # Main workflow
-    tabs = st.tabs(["Book Setup", "Content Generation", "Export & Publish"])
+    tabs = st.tabs(["Book Setup", "Content Generation", "Export"])
     
     with tabs[0]:
         st.header("Book Setup")
-        col1, col2 = st.columns(2)
+        title = st.text_input("Book Title")
+        author = st.text_input("Author Name")
+        genre = st.selectbox("Genre", [
+            "Business & Leadership",
+            "Self-Help",
+            "History",
+            "Science",
+            "Philosophy"
+        ])
         
-        with col1:
-            title = st.text_input("Book Title")
-            author = st.text_input("Author Name")
-            genre = st.selectbox("Genre", [
-                "Business & Leadership",
-                "Self-Help & Personal Development",
-                "Psychology & Social Sciences",
-                "History & Politics",
-                "Philosophy & Wisdom",
-                "Strategy & Power Dynamics"
-            ])
-            
-        with col2:
-            writing_style = st.selectbox("Writing Style", [
-                "Academic & Research-based",
-                "Narrative & Engaging",
-                "Professional & Authoritative",
-                "Philosophical & Thought-provoking"
-            ])
-            target_audience = st.selectbox("Target Audience", [
-                "Business Professionals",
-                "Academic Readers",
-                "General Adult Audience",
-                "Leaders & Executives"
-            ])
-            
-        if st.button("Initialize Book Project"):
+        if st.button("Initialize Project"):
             st.session_state.book_metadata = BookMetadata(title, author, genre)
             st.success("Book project initialized!")
             
@@ -220,7 +161,7 @@ def main():
             research_depth = st.slider("Research Depth", 1, 5, 3)
             
             if st.button("Generate Content"):
-                with st.spinner("Researching and generating content..."):
+                with st.spinner("Generating content..."):
                     research_engine = ResearchEngine()
                     content_generator = ContentGenerator()
                     
@@ -241,14 +182,30 @@ def main():
                         content = content_generator.generate_chapter_content(
                             chapter,
                             outline[i],
-                            writing_style
+                            "professional"
                         )
                         st.session_state.book_content[chapter] = content
                         progress_bar.progress((i + 1) / len(outline))
                         
                     st.success("Content generation complete!")
     
-    # Export & Publish tab remains the same
+    with tabs[2]:
+        if hasattr(st.session_state, 'book_content'):
+            st.header("Export")
+            
+            formatter = BookFormatter(st.session_state.book_metadata)
+            
+            if st.button("Generate PDF"):
+                with st.spinner("Formatting PDF..."):
+                    formatter.format_book(st.session_state.book_content)
+                    pdf_data = formatter.get_pdf()
+                    
+                    st.download_button(
+                        "Download PDF",
+                        pdf_data,
+                        f"{st.session_state.book_metadata.title}.pdf",
+                        "application/pdf"
+                    )
 
 if __name__ == "__main__":
     main()
