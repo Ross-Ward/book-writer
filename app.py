@@ -17,22 +17,12 @@ from datetime import datetime
 from pathlib import Path
 import uuid
 from collections import defaultdict
-import wikipedia
-from sentence_transformers import SentenceTransformer
-import faiss
-from dotenv import load_dotenv
+import wikipediaapi
 import logging
-from langchain.document_loaders import WikipediaLoader
-from langchain.text_splitter import RecursiveCharacterTextSplitter
-from langchain.vectorstores import FAISS
-from langchain.embeddings import HuggingFaceEmbeddings
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
-
-# Load environment variables
-load_dotenv()
 
 # Download required NLTK data
 nltk.download('punkt')
@@ -71,40 +61,26 @@ class BookMetadata:
 
 class ResearchEngine:
     def __init__(self):
-        self.embedder = SentenceTransformer('all-MiniLM-L6-v2')
-        self.fact_checker = pipeline('text-classification', model='roberta-large-mnli')
+        self.wiki = wikipediaapi.Wikipedia('en')
         
     def research_topic(self, topic: str) -> Dict[str, Any]:
         try:
-            # Search Wikipedia
-            wiki_results = wikipedia.search(topic)
-            research_data = []
-            
-            for title in wiki_results[:3]:
-                try:
-                    page = wikipedia.page(title)
-                    research_data.append({
-                        'title': page.title,
-                        'content': page.content,
-                        'url': page.url,
-                        'references': page.references
-                    })
-                except wikipedia.exceptions.WikipediaException as e:
-                    logger.error(f"Error fetching Wikipedia page: {e}")
-                    continue
-            
-            return {
-                'research_data': research_data,
-                'embedding': self.embedder.encode(topic).tolist()
-            }
+            page = self.wiki.page(topic)
+            if page.exists():
+                return {
+                    'title': page.title,
+                    'content': page.summary,
+                    'url': page.fullurl,
+                    'references': list(page.references)
+                }
+            return {}
         except Exception as e:
             logger.error(f"Research error: {e}")
-            return {'research_data': [], 'embedding': None}
+            return {}
 
 class ContentAnalyzer:
     def __init__(self):
         self.vectorizer = TfidfVectorizer()
-        self.sentiment_analyzer = pipeline('sentiment-analysis')
         
     def analyze_text(self, text: str) -> Dict:
         try:
@@ -114,7 +90,6 @@ class ContentAnalyzer:
                 'readability': self._analyze_readability(text),
                 'sentiment': self._analyze_sentiment(text),
                 'key_phrases': self._extract_key_phrases(doc),
-                'named_entities': self._extract_entities(doc),
                 'statistics': self._extract_statistics(text)
             }
             
@@ -126,26 +101,17 @@ class ContentAnalyzer:
     def _analyze_readability(self, text: str) -> float:
         words = len(text.split())
         sentences = len(nltk.sent_tokenize(text))
-        syllables = self._count_syllables(text)
-        return 206.835 - 1.015 * (words/max(sentences, 1)) - 84.6 * (syllables/max(words, 1))
-
-    def _count_syllables(self, text: str) -> int:
-        return len([word for word in text.split() if self._count_word_syllables(word) >= 1])
-
-    def _count_word_syllables(self, word: str) -> int:
-        return len(TextBlob(word).words[0].split('-'))
+        return 206.835 - 1.015 * (words/max(sentences, 1))
 
     def _analyze_sentiment(self, text: str) -> Dict:
-        return self.sentiment_analyzer(text[:512])[0]
+        blob = TextBlob(text)
+        return {
+            'polarity': blob.sentiment.polarity,
+            'subjectivity': blob.sentiment.subjectivity
+        }
 
     def _extract_key_phrases(self, doc) -> List[str]:
         return [chunk.text for chunk in doc.noun_chunks]
-
-    def _extract_entities(self, doc) -> Dict[str, List[str]]:
-        entities = defaultdict(list)
-        for ent in doc.ents:
-            entities[ent.label_].append(ent.text)
-        return dict(entities)
 
     def _extract_statistics(self, text: str) -> Dict:
         words = text.split()
@@ -164,7 +130,7 @@ class BookGenerator:
     def setup_model(self):
         try:
             device = "cuda" if torch.cuda.is_available() else "cpu"
-            model_name = "gpt2-medium"  # Using a larger model for better quality
+            model_name = "gpt2"  # Using standard GPT-2 for better compatibility
             self.tokenizer = AutoTokenizer.from_pretrained(model_name)
             self.model = AutoModelForCausalLM.from_pretrained(model_name).to(device)
             self.device = device
@@ -178,7 +144,7 @@ class BookGenerator:
             research = self.researcher.research_topic(metadata.title)
             
             # Generate chapter outline
-            outline = self._generate_outline(metadata, research)
+            outline = self._generate_outline(metadata)
             
             # Generate chapters
             chapters = []
@@ -186,7 +152,7 @@ class BookGenerator:
                 chapter_content = self._generate_chapter(
                     chapter_title,
                     metadata,
-                    research['research_data']
+                    research
                 )
                 chapters.append({
                     'title': chapter_title,
@@ -198,17 +164,18 @@ class BookGenerator:
                 'metadata': metadata,
                 'outline': outline,
                 'chapters': chapters,
-                'references': research['research_data']
+                'references': [research] if research else []
             }
         except Exception as e:
             logger.error(f"Book generation error: {e}")
             return {}
 
-    def _generate_outline(self, metadata: BookMetadata, research: Dict) -> List[str]:
+    def _generate_outline(self, metadata: BookMetadata) -> List[str]:
         prompt = f"Create a chapter outline for a {metadata.genre} book titled '{metadata.title}' "
         prompt += f"written in a {metadata.writing_style} style for a {metadata.target_audience} audience."
         
-        return self.generate_text(prompt).split('\n')
+        outline_text = self.generate_text(prompt)
+        return [line.strip() for line in outline_text.split('\n') if line.strip()]
 
     @torch.no_grad()
     def generate_text(self, prompt: str, max_length: int = 1000) -> str:
@@ -228,16 +195,15 @@ class BookGenerator:
             logger.error(f"Text generation error: {e}")
             return ""
 
-    def _generate_chapter(self, chapter_title: str, metadata: BookMetadata, research_data: List[Dict]) -> str:
-        # Create a context-aware prompt using research data
-        context = "\n".join([data['content'][:500] for data in research_data])
+    def _generate_chapter(self, chapter_title: str, metadata: BookMetadata, research: Dict) -> str:
+        context = research.get('content', '')[:500] if research else ''
         
         prompt = f"""Write a chapter titled '{chapter_title}' for a {metadata.genre} book.
         Style: {metadata.writing_style}
         Audience: {metadata.target_audience}
         Complexity: {metadata.complexity}/5
         
-        Use this research context:
+        Context:
         {context}
         
         Chapter:
@@ -267,12 +233,14 @@ def create_pdf(book_data: Dict[str, Any]) -> str:
         pdf.multi_cell(0, 10, chapter['content'])
     
     # Add references
-    pdf.add_page()
-    pdf.set_font("Arial", "B", 16)
-    pdf.cell(0, 10, "References", ln=True)
-    pdf.set_font("Arial", "", 12)
-    for ref in book_data['references']:
-        pdf.multi_cell(0, 10, f"- {ref['title']}: {ref['url']}")
+    if book_data['references']:
+        pdf.add_page()
+        pdf.set_font("Arial", "B", 16)
+        pdf.cell(0, 10, "References", ln=True)
+        pdf.set_font("Arial", "", 12)
+        for ref in book_data['references']:
+            if ref:
+                pdf.multi_cell(0, 10, f"- {ref['title']}: {ref['url']}")
     
     # Save PDF
     filename = f"generated_book_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
@@ -280,8 +248,8 @@ def create_pdf(book_data: Dict[str, Any]) -> str:
     return filename
 
 def main():
-    st.set_page_config(page_title="Advanced AI Book Generator", layout="wide")
-    st.title("Advanced AI Book Generator")
+    st.set_page_config(page_title="AI Book Generator", layout="wide")
+    st.title("AI Book Generator")
     
     with st.form("book_setup"):
         col1, col2, col3 = st.columns(3)
