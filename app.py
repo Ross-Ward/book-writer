@@ -11,19 +11,24 @@ import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
 import uuid
 from datetime import datetime
+import spacy
+
+# Attempt to load the model
+try:
+    nlp = spacy.load('en_core_web_sm')
+except OSError:
+    # Download and link the model if not found
+    import spacy.cli
+    spacy.cli.download('en_core_web_sm')
+    nlp = spacy.load('en_core_web_sm')
+
+
 
 # Download NLTK data if not already downloaded
 nltk.download('punkt', quiet=True)
 nltk.download('averaged_perceptron_tagger', quiet=True)
 nltk.download('wordnet', quiet=True)
 
-# Initialize spaCy and download the model if not already done
-try:
-    nlp = spacy.load('en_core_web_sm')
-except OSError:
-    import spacy.cli
-    spacy.cli.download('en_core_web_sm')
-    nlp = spacy.load('en_core_web_sm')
 
 @dataclass
 class BookMetadata:
