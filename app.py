@@ -1,30 +1,29 @@
 import streamlit as st
 import torch
-from transformers import pipeline, AutoTokenizer, AutoModelForCausalLM
-from fpdf import FPDF
+from transformers import AutoTokenizer, AutoModelForCausalLM
 import nltk
 import spacy
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Dict, List
 from textblob import TextBlob
 import pandas as pd
 import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
-import hashlib
-import json
-import os
-from datetime import datetime
-from pathlib import Path
 import uuid
-from collections import defaultdict
+from datetime import datetime
 
-# Download NLTK data
-nltk.download('punkt')
-nltk.download('averaged_perceptron_tagger')
-nltk.download('wordnet')
+# Download NLTK data if not already downloaded
+nltk.download('punkt', quiet=True)
+nltk.download('averaged_perceptron_tagger', quiet=True)
+nltk.download('wordnet', quiet=True)
 
-# Initialize spaCy
-nlp = spacy.load('en_core_web_sm')
+# Initialize spaCy and download the model if not already done
+try:
+    nlp = spacy.load('en_core_web_sm')
+except OSError:
+    import spacy.cli
+    spacy.cli.download('en_core_web_sm')
+    nlp = spacy.load('en_core_web_sm')
 
 @dataclass
 class BookMetadata:
@@ -51,7 +50,6 @@ class TextSummarizer:
     
     def summarize(self, text: str, sentences_count: int = 3) -> str:
         sentences = self.tokenizer.tokenize(text)
-        # Simple extractive summarization using TextBlob sentiment
         scored_sentences = [(sent, TextBlob(sent).sentiment.polarity) for sent in sentences]
         sorted_sentences = sorted(scored_sentences, key=lambda x: abs(x[1]), reverse=True)
         summary = ' '.join(sent for sent, score in sorted_sentences[:sentences_count])
@@ -87,11 +85,10 @@ class ContentGenerator:
         model_name = "gpt2"
         self.tokenizer = AutoTokenizer.from_pretrained(model_name)
         self.model = AutoModelForCausalLM.from_pretrained(model_name).to(device)
-        self.device = device
 
     @torch.no_grad()
     def generate_chapter(self, prompt: str, max_length: int = 1000) -> str:
-        inputs = self.tokenizer(prompt, return_tensors="pt").to(self.device)
+        inputs = self.tokenizer(prompt, return_tensors="pt").to(self.model.device)
         outputs = self.model.generate(
             **inputs,
             max_length=max_length,
@@ -127,10 +124,11 @@ def main():
         if st.form_submit_button("Generate Book"):
             with st.spinner("Generating content..."):
                 generator = ContentGenerator()
-                chapter = generator.generate_chapter(f"Write a chapter about {title}")
+                chapter_prompt = f"Write a chapter about {title} in the style of {writing_style} for {target_audience} audience."
+                chapter = generator.generate_chapter(chapter_prompt)
                 st.write(chapter)
                 
-                analysis = ContentAnalyzer().analyze_text(chapter)
+                analysis = generator.analyzer.analyze_text(chapter)
                 st.write("Analysis:", analysis)
 
 if __name__ == "__main__":
