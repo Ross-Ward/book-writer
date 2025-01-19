@@ -6,10 +6,11 @@ from datetime import datetime
 from fpdf import FPDF
 import os
 from dotenv import load_dotenv
-from transformers import pipeline, AutoTokenizer, AutoModelForCausalLM
+from transformers import pipeline
 import torch
-import spacy
 import nltk
+from nltk.tokenize import sent_tokenize, word_tokenize
+from nltk.tag import pos_tag
 from PIL import Image
 import textwrap
 import re
@@ -26,6 +27,8 @@ from urllib.parse import quote
 # Initialize NLTK and spaCy
 nltk.download('punkt', quiet=True)
 nltk.download('averaged_perceptron_tagger', quiet=True)
+nltk.download('maxent_ne_chunker', quiet=True)
+nltk.download('words', quiet=True)
 fake = Faker()
 
 
@@ -52,20 +55,26 @@ class EnhancedBookGenerator:
                 model="facebook/bart-large-cnn",
                 device=0 if torch.cuda.is_available() else -1
             )
-            self.nlp = spacy.load("en_core_web_sm")
-            
-            # Add fact-checking model
-            self.fact_checker = pipeline(
-                "text-classification",
-                model="facebook/bart-large-mnli",
-                device=0 if torch.cuda.is_available() else -1
-            )
             
         except Exception as e:
             st.error(f"Error initializing models: {str(e)}")
             self.text_generator = None
             self.summarizer = None
-            self.nlp = None
+
+    def initialize_quality_metrics(self):
+        """Initialize text quality metrics"""
+        self.metrics = {
+            'readability': defaultdict(float),
+            'coherence': defaultdict(float),
+            'style_match': defaultdict(float)
+        }
+
+    def process_text(self, text: str) -> str:
+        """Process text using NLTK instead of spaCy"""
+        sentences = sent_tokenize(text)
+        words = word_tokenize(text)
+        tagged = pos_tag(words)
+        return ' '.join(sentences)
 
     async def fetch_relevant_facts(self, topic: str) -> List[str]:
         """Fetch relevant facts from Wikipedia"""
@@ -147,7 +156,7 @@ class EnhancedBookGenerator:
         return f"{style_prompts.get(chapter_info['style'], 'Write a chapter')} titled '{chapter_info['title']}'"
 
     def _generate_raw_content(self, prompt: str, word_count: int) -> str:
-        """Generate initial content in chunks"""
+        """Generate content in chunks"""
         if not self.text_generator:
             return f"Sample content for {prompt}"
             
@@ -165,26 +174,28 @@ class EnhancedBookGenerator:
             content_parts.append(generated)
             remaining_words -= len(generated.split())
             
-        return ' '.join(content_parts)
+        return ' '.join(content_parts
 
-    def _enhance_content(self, content: str) -> str:
-        """Enhance content quality and structure"""
-        if not self.nlp:
-            return content
-            
+    def _enhance_content(self, content: str, facts: List[str]) -> str:
+        """Enhance content with facts and structure"""
         # Clean text
         content = re.sub(r'\s+', ' ', content).strip()
         
-        # Process with spaCy
-        doc = self.nlp(content)
-        sentences = [sent.text.strip() for sent in doc.sents]
+        # Process with NLTK
+        sentences = sent_tokenize(content)
         
-        # Add structure
+        # Add structure and facts
         structured_content = []
         current_section = []
+        fact_index = 0
         
         for i, sentence in enumerate(sentences):
             current_section.append(sentence)
+            
+            # Add a fact every few sentences
+            if i % 5 == 0 and fact_index < len(facts):
+                current_section.append(f"\nInteresting fact: {facts[fact_index]}\n")
+                fact_index += 1
             
             if (i + 1) % 5 == 0:
                 section_text = ' '.join(current_section)
