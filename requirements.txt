@@ -1,4 +1,10 @@
-streamlit
-requests
-fpdf
-python-dotenv
+streamlit==1.32.0
+requests==2.31.0
+fpdf==1.7.2
+python-dotenv==1.0.0
+torch==2.2.0
+transformers==4.37.2
+pillow==10.2.0
+numpy==1.24.3
+sentencepiece==0.1.99
+accelerate==0.27.2
