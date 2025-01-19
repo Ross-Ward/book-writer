@@ -307,7 +307,7 @@ def main():
     initialize_session_state()
     # Initialize session state
     if 'book_generator' not in st.session_state:
-        st.session_state.book_generator = BookGenerator()
+        st.session_state.book_generator = EnhancedBookGenerator()
     if 'formatter' not in st.session_state:
         st.session_state.formatter = BookFormatter()
     if 'current_step' not in st.session_state:
