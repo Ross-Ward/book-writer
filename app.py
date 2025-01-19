@@ -1,44 +1,50 @@
-# app.py
 import streamlit as st
-import requests
-import json
+import concurrent.futures
+import asyncio
+import aiohttp
 from datetime import datetime
 from fpdf import FPDF
 import os
 from dotenv import load_dotenv
-from transformers import pipeline
+from transformers import pipeline, AutoTokenizer, AutoModelForCausalLM
 import torch
 import spacy
 import nltk
 from PIL import Image
 import textwrap
 import re
-from typing import List, Dict
+from typing import List, Dict, Optional
 import numpy as np
 from collections import defaultdict
 from io import BytesIO
 import matplotlib.pyplot as plt
 import seaborn as sns
+from faker import Faker
+import wikipedia
+from urllib.parse import quote
 
 # Initialize NLTK and spaCy
-nltk.download('punkt')
-nltk.download('averaged_perceptron_tagger')
+nltk.download('punkt', quiet=True)
+nltk.download('averaged_perceptron_tagger', quiet=True)
+fake = Faker()
+
 
 # Load environment variables
 load_dotenv()
 PIXABAY_API_KEY = os.getenv('PIXABAY_API_KEY')
 
-class BookGenerator:
+class EnhancedBookGenerator:
     def __init__(self):
         self.initialize_models()
         self.initialize_quality_metrics()
         
     def initialize_models(self):
-        """Initialize NLP models with error handling"""
+        """Initialize NLP models with optimization"""
         try:
+            # Use smaller, faster models for better performance
             self.text_generator = pipeline(
                 "text-generation",
-                model="gpt2-medium",
+                model="distilgpt2",
                 device=0 if torch.cuda.is_available() else -1
             )
             self.summarizer = pipeline(
@@ -47,12 +53,69 @@ class BookGenerator:
                 device=0 if torch.cuda.is_available() else -1
             )
             self.nlp = spacy.load("en_core_web_sm")
+            
+            # Add fact-checking model
+            self.fact_checker = pipeline(
+                "text-classification",
+                model="facebook/bart-large-mnli",
+                device=0 if torch.cuda.is_available() else -1
+            )
+            
         except Exception as e:
             st.error(f"Error initializing models: {str(e)}")
             self.text_generator = None
             self.summarizer = None
             self.nlp = None
 
+    async def fetch_relevant_facts(self, topic: str) -> List[str]:
+        """Fetch relevant facts from Wikipedia"""
+        try:
+            search_results = wikipedia.search(topic, results=3)
+            facts = []
+            for title in search_results:
+                try:
+                    page = wikipedia.page(title)
+                    summary = wikipedia.summary(title, sentences=2)
+                    facts.append(summary)
+                except:
+                    continue
+            return facts
+        except:
+            return []
+
+    async def generate_chapter_content(self, chapter_info: Dict) -> str:
+        """Generate chapter content with parallel processing"""
+        try:
+            prompt = self._create_chapter_prompt(chapter_info)
+            
+            # Parallel tasks
+            tasks = [
+                self._generate_raw_content(prompt, chapter_info['word_count']),
+                self.fetch_relevant_facts(chapter_info['title'])
+            ]
+            
+            # Run tasks concurrently
+            results = await asyncio.gather(*tasks)
+            content, facts = results
+            
+            # Enhance content with facts
+            enhanced_content = self._enhance_content(content, facts)
+            return enhanced_content
+            
+        except Exception as e:
+            st.error(f"Error generating chapter: {str(e)}")
+            return f"Error generating chapter {chapter_info['title']}"
+
+    def _create_chapter_prompt(self, chapter_info: Dict) -> str:
+        """Create detailed writing prompt with style and context"""
+        base_prompt = super()._create_chapter_prompt(chapter_info)
+        
+        # Add user preferences if available
+        if 'user_prompt' in chapter_info:
+            base_prompt += f"\nConsider the following preferences: {chapter_info['user_prompt']}"
+            
+        return base_prompt
+    
     def initialize_quality_metrics(self):
         """Initialize text quality metrics"""
         self.metrics = {
