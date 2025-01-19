@@ -5,13 +5,31 @@ from datetime import datetime
 from fpdf import FPDF
 import os
 from dotenv import load_dotenv
-from transformers import pipeline, AutoTokenizer, AutoModelForCausalLM
+from transformers import pipeline
 import torch
+import spacy
+import nltk
 from PIL import Image
 import textwrap
 import re
 from typing import List, Dict
 import numpy as np
+from collections import defaultdict
+from diffusers import StableDiffusionPipeline
+import PyPDF2
+from io import BytesIO
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+# Download required NLTK data
+try:
+    nltk.data.find('tokenizers/punkt')
+except LookupError:
+    nltk.download('punkt')
+try:
+    nltk.data.find('averaged_perceptron_tagger')
+except LookupError:
+    nltk.download('averaged_perceptron_tagger')
 
 # Load environment variables
 load_dotenv()
@@ -34,128 +52,211 @@ def get_pixabay_image(api_key, query):
 
 class BookGenerator:
     def __init__(self):
-        # Initialize various models
-        self.summarizer = pipeline("summarization", model="facebook/bart-large-cnn")
-        self.grammar_checker = pipeline("text2text-generation", model="prithivida/grammar_error_correcter_v1")
-        
-        # Initialize Llama-2 for creative writing
-        self.tokenizer = AutoTokenizer.from_pretrained("meta-llama/Llama-2-7b-chat-hf")
-        self.model = AutoModelForCausalLM.from_pretrained(
-            "meta-llama/Llama-2-7b-chat-hf",
-            torch_dtype=torch.float16,
-            device_map="auto"
+        # Initialize stable, public models
+        self.text_generator = pipeline(
+            "text-generation",
+            model="gpt2-medium",
+            device=0 if torch.cuda.is_available() else -1
         )
         
-        # Initialize fact-checking model
-        self.fact_checker = pipeline("text-classification", model="facebook/bart-large-mnli")
-
-    def generate_chapter_content(self, chapter_title: str, style: str, genre: str, 
-                               word_count: int, include_facts: bool = True) -> str:
-        # Create prompt based on style and genre
-        prompt = self._create_writing_prompt(chapter_title, style, genre)
-        
-        # Generate initial content using Llama-2
-        inputs = self.tokenizer(prompt, return_tensors="pt").to(self.model.device)
-        outputs = self.model.generate(
-            inputs.input_ids,
-            max_length=word_count//4,  # Adjust token count based on word count
-            temperature=0.7,
-            top_p=0.9,
-            num_return_sequences=1
+        self.summarizer = pipeline(
+            "summarization",
+            model="facebook/bart-large-cnn",
+            device=0 if torch.cuda.is_available() else -1
         )
-        content = self.tokenizer.decode(outputs[0], skip_special_tokens=True)
         
-        # Add supporting facts if requested
-        if include_facts:
-            facts = self._generate_supporting_facts(chapter_title, content)
-            content = self._integrate_facts(content, facts)
+        self.style_classifier = pipeline(
+            "text-classification",
+            model="distilbert-base-uncased",
+            device=0 if torch.cuda.is_available() else -1
+        )
         
-        # Check grammar and improve writing
-        content = self._improve_writing(content)
-        
-        return content
+        # Load spaCy for text processing
+        try:
+            self.nlp = spacy.load("en_core_web_sm")
+        except OSError:
+            os.system("python -m spacy download en_core_web_sm")
+            self.nlp = spacy.load("en_core_web_sm")
+            
+        # Initialize quality metrics
+        self.initialize_quality_metrics()
 
-    def _create_writing_prompt(self, chapter_title: str, style: str, genre: str) -> str:
-        style_prompts = {
-            "48 Laws of Power Style": "Write in a commanding, analytical tone with historical examples and clear principles.",
-            "The Prince Style": "Write in a pragmatic, advisory tone with political insights and strategic wisdom.",
-            "Modern Business Book": "Write in a professional tone with contemporary examples and actionable insights.",
-            "Self-Help Book": "Write in an encouraging, instructive tone with practical advice and relatable examples.",
-            "Novel": "Write in an engaging narrative style with vivid descriptions and character development."
+    def initialize_quality_metrics(self):
+        """Initialize text quality measurement tools"""
+        self.quality_metrics = {
+            'readability_scores': defaultdict(float),
+            'coherence_scores': defaultdict(float),
+            'style_consistency': defaultdict(float)
+        }
+
+    def generate_chapter_content(self, chapter_info: Dict) -> str:
+        """Generate chapter content with improved structure and quality"""
+        chapter_title = chapter_info['title']
+        style = chapter_info['style']
+        word_count = chapter_info['word_count']
+        
+        # Generate content in manageable chunks
+        content_parts = []
+        remaining_words = word_count
+        
+        while remaining_words > 0:
+            chunk_size = min(remaining_words, 500)
+            prompt = self._create_chunk_prompt(chapter_title, style, content_parts)
+            
+            new_content = self.text_generator(
+                prompt,
+                max_length=chunk_size,
+                num_return_sequences=1,
+                temperature=0.8,
+                top_p=0.9
+            )[0]['generated_text']
+            
+            # Clean and process the generated content
+            processed_chunk = self._process_content(new_content)
+            content_parts.append(processed_chunk)
+            
+            remaining_words -= len(processed_chunk.split())
+        
+        # Combine content with smooth transitions
+        final_content = self._combine_content_parts(content_parts)
+        
+        # Enhance content quality
+        enhanced_content = self._enhance_content(final_content)
+        
+        return enhanced_content
+
+    def _process_content(self, content: str) -> str:
+        """Clean and improve generated content"""
+        # Basic cleaning
+        content = re.sub(r'\s+', ' ', content).strip()
+        
+        # Process with spaCy for better sentence structure
+        doc = self.nlp(content)
+        sentences = [sent.text.strip() for sent in doc.sents]
+        
+        # Improve sentence flow
+        processed_sentences = []
+        for i, sent in enumerate(sentences):
+            if i > 0:
+                # Add transition words when appropriate
+                if not any(sent.lower().startswith(trans) for trans in ['however', 'moreover', 'furthermore']):
+                    processed_sentences.append(sent)
+                else:
+                    processed_sentences.append(f"Additionally, {sent}")
+            else:
+                processed_sentences.append(sent)
+        
+        return ' '.join(processed_sentences)
+
+    def _enhance_content(self, content: str) -> str:
+        """Enhance content quality with various improvements"""
+        # Improve readability
+        doc = self.nlp(content)
+        enhanced_sentences = []
+        
+        for sent in doc.sents:
+            # Simplify complex sentences
+            if len(list(sent)) > 30:  # Long sentence
+                simplified = self._simplify_sentence(sent.text)
+                enhanced_sentences.append(simplified)
+            else:
+                enhanced_sentences.append(sent.text)
+        
+        # Add section headings for better structure
+        enhanced_content = self._add_section_headings('\n'.join(enhanced_sentences))
+        
+        return enhanced_content
+
+    def _add_section_headings(self, content: str) -> str:
+        """Add appropriate section headings to content"""
+        paragraphs = content.split('\n\n')
+        structured_content = []
+        
+        for i, para in enumerate(paragraphs):
+            if i % 3 == 0:  # Add heading every few paragraphs
+                # Generate relevant heading based on paragraph content
+                summary = self.summarizer(para, max_length=10, min_length=5)[0]['summary_text']
+                heading = f"\n## {summary.title()}\n"
+                structured_content.append(heading)
+            structured_content.append(para)
+        
+        return '\n\n'.join(structured_content)
+
+    def generate_book_structure(self, settings: Dict) -> Dict:
+        """Generate complete book structure with metadata"""
+        book = {
+            'title': settings['title'],
+            'metadata': self._generate_metadata(settings),
+            'chapters': [],
+            'appendices': {
+                'glossary': self._generate_glossary(),
+                'index': self._generate_index(),
+                'bibliography': self._generate_bibliography()
+            }
         }
         
-        base_prompt = f"""Write a chapter titled "{chapter_title}" in the style of {style}.
-        Genre: {genre}
-        Style notes: {style_prompts[style]}
-        
-        The chapter should be well-structured, engaging, and incorporate relevant examples and insights.
-        """
-        return base_prompt
+        return book
 
-    def _generate_supporting_facts(self, topic: str, content: str) -> List[str]:
-        # Use fact-checking model to verify and generate supporting facts
-        facts = []
-        key_points = self.summarizer(content, max_length=100, min_length=30, do_sample=False)
-        
-        for point in key_points:
-            fact_check = self.fact_checker(point['summary_text'])
-            if fact_check[0]['label'] == 'ENTAILMENT':
-                facts.append(point['summary_text'])
-        
-        return facts
-
-    def _improve_writing(self, content: str) -> str:
-        # Improve grammar and writing quality
-        chunks = textwrap.wrap(content, 500)  # Split into chunks due to model limitations
-        improved_chunks = []
-        
-        for chunk in chunks:
-            corrected = self.grammar_checker(chunk)[0]['generated_text']
-            improved_chunks.append(corrected)
-        
-        return " ".join(improved_chunks)
-
-    def _integrate_facts(self, content: str, facts: List[str]) -> str:
-        # Intelligently integrate supporting facts into the content
-        paragraphs = content.split('\n\n')
-        enhanced_paragraphs = []
-        
-        for i, paragraph in enumerate(paragraphs):
-            enhanced_paragraphs.append(paragraph)
-            if i < len(facts):
-                enhanced_paragraphs.append(f"\nSupporting evidence: {facts[i]}\n")
-        
-        return "\n\n".join(enhanced_paragraphs)
+    def _generate_metadata(self, settings: Dict) -> Dict:
+        """Generate book metadata"""
+        return {
+            'genre': settings['genre'],
+            'style': settings['template'],
+            'word_count': settings['total_words'],
+            'chapter_count': settings['num_chapters'],
+            'creation_date': datetime.now().isoformat(),
+            'language': 'en',
+            'version': '1.0'
+        }
 
 class EnhancedPDF(FPDF):
-    def __init__(self, template_style: str):
+    def __init__(self, book_settings: Dict):
         super().__init__()
-        self.template_style = template_style
-        self.set_margins(25, 25, 25)  # Professional margins
+        self.book_settings = book_settings
+        self.set_margins(25, 25, 25)
+        self.initialize_styling()
         
-    def header(self):
-        self.set_font('Arial', 'B', 12)
-        self.cell(0, 10, self.title, 0, 1, 'C')
-        self.ln(10)
+    def initialize_styling(self):
+        """Initialize PDF styling based on book type"""
+        style_settings = {
+            "48 Laws of Power Style": {
+                "title_font": ("Times", 24, "B"),
+                "chapter_font": ("Times", 18, "B"),
+                "body_font": ("Times", 12, ""),
+                "margin": 25,
+                "line_height": 1.5
+            },
+            # Add more style presets...
+        }
         
-    def footer(self):
-        self.set_y(-15)
-        self.set_font('Arial', 'I', 8)
-        self.cell(0, 10, f'Page {self.page_no()}', 0, 0, 'C')
-        
-    def chapter_title(self, title: str):
+        self.style = style_settings.get(
+            self.book_settings['template'],
+            style_settings["48 Laws of Power Style"]
+        )
+
+    def add_chapter(self, title: str, content: str):
+        """Add a chapter with proper formatting"""
         self.add_page()
-        self.set_font('Arial', 'B', 16)
-        self.cell(0, 20, title, 0, 1, 'L')
-        self.ln(10)
+        self.set_font(*self.style["title_font"])
+        self.cell(0, 20, title, ln=True, align='C')
+        self.ln(20)
         
-    def chapter_body(self, content: str):
-        self.set_font('Arial', '', 12)
-        self.multi_cell(0, 10, content)
-        self.ln()
+        self.set_font(*self.style["body_font"])
+        self.multi_cell(0, self.style["line_height"] * 10, content)
+
+    def add_table_of_contents(self, chapters: List[Dict]):
+        """Generate table of contents"""
+        self.add_page()
+        self.set_font(*self.style["title_font"])
+        self.cell(0, 20, "Table of Contents", ln=True, align='C')
+        self.ln(20)
+        
+        for chapter in chapters:
+            self.set_font(*self.style["body_font"])
+            self.cell(0, 10, f"{chapter['title']}....{chapter['page']}", ln=True)
 
 def main():
-    st.set_page_config(page_title="Advanced AI Book Generator", layout="wide")
+    st.set_page_config(page_title="AI Book Generator", layout="wide")
     
     # Initialize book generator
     if 'book_generator' not in st.session_state:
