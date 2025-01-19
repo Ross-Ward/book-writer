@@ -199,14 +199,17 @@ def main():
             st.write(f"Typical word count: {book_templates[template]['min']} - {book_templates[template]['max']}")
             st.write(f"Recommended chapters: {book_templates[template]['chapters']}")
     
-    elif st.session_state.current_page == 'book settings':
-        st.header("Book Settings")
+    if st.session_state.current_page == 'book settings':
+        st.header("Advanced Book Settings")
         
         col1, col2 = st.columns(2)
         
         with col1:
             title = st.text_input("Book Title")
-            genre = st.selectbox("Genre", ["Business", "Self-Help", "Philosophy", "Fiction", "Non-Fiction"])
+            genre = st.selectbox("Genre", [
+                "Business", "Self-Help", "Philosophy", "Fiction", "Non-Fiction",
+                "Historical", "Scientific", "Political", "Educational", "Biographical"
+            ])
             template = st.selectbox("Writing Style Template", list(book_templates.keys()))
             
         with col2:
@@ -220,13 +223,24 @@ def main():
                                          min_value=5,
                                          max_value=50,
                                          value=book_templates[template]["chapters"])
-            
+        
+        # Custom chapter titles
+        st.subheader("Custom Chapter Titles")
+        chapter_titles = []
+        cols = st.columns(3)
+        for i in range(num_chapters):
+            col_idx = i % 3
+            with cols[col_idx]:
+                default_title = f"Chapter {i+1}: {book_templates[template]['example_chapters'][i % len(book_templates[template]['example_chapters'])]}"
+                chapter_titles.append(st.text_input(f"Chapter {i+1}", value=default_title))
+        
         st.session_state.book_content = {
             'title': title,
             'genre': genre,
             'template': template,
             'total_words': word_count,
-            'num_chapters': num_chapters
+            'num_chapters': num_chapters,
+            'chapter_titles': chapter_titles
         }
     
     elif st.session_state.current_page == 'generate':
