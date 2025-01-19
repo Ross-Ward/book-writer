@@ -1,8 +1,4 @@
-streamlit==1.41.1
-torch
-transformers
-nltk
-pandas
-numpy
-fpdf2
-scikit-learn
+streamlit
+requests
+fpdf
+python-dotenv
