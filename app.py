@@ -289,9 +289,17 @@ class EnhancedPDFFormatter(FPDF):
             return None
 
 def initialize_session_state():
-    """Initialize enhanced session state"""
+    """Initialize enhanced session state with default values"""
     if 'book_settings' not in st.session_state:
-        st.session_state.book_settings = {}
+        st.session_state.book_settings = {
+            'title': '',
+            'template': '',
+            'genre': '',
+            'num_chapters': 0,
+            'words_per_chapter': 0,
+            'chapter_titles': [],
+            'total_words': 0
+        }
     if 'generated_book' not in st.session_state:
         st.session_state.generated_book = None
     if 'current_step' not in st.session_state:
@@ -300,9 +308,14 @@ def initialize_session_state():
         st.session_state.user_prompt = ""
     if 'author_name' not in st.session_state:
         st.session_state.author_name = ""
+    if 'book_generator' not in st.session_state:
+        st.session_state.book_generator = EnhancedBookGenerator()
 
 def main():
     st.set_page_config(page_title="AI Book Generator", layout="wide")
+    
+    # Initialize session state at the start
+    initialize_session_state()
 
     # Book templates
     book_templates = {
@@ -346,6 +359,7 @@ def main():
             ["Book Settings", "Generate Content", "Preview & Download"]
         )
         st.session_state.current_step = selected_step
+        
     st.title("AI Book Generator")
 
     # Main content area
