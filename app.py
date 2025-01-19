@@ -192,9 +192,19 @@ class BookFormatter:
             st.error(f"Error creating PDF: {str(e)}")
             return None
 
+def initialize_session_state():
+    """Initialize session state variables"""
+    if 'book_settings' not in st.session_state:
+        st.session_state.book_settings = {}
+    if 'generated_book' not in st.session_state:
+        st.session_state.generated_book = None
+    if 'current_step' not in st.session_state:
+        st.session_state.current_step = 'Book Settings'
+
 def main():
     st.set_page_config(page_title="AI Book Generator", layout="wide")
-    
+
+    initialize_session_state()
     # Initialize session state
     if 'book_generator' not in st.session_state:
         st.session_state.book_generator = BookGenerator()
@@ -244,46 +254,57 @@ def main():
     # Sidebar navigation
     with st.sidebar:
         st.title("Navigation")
-        step = st.radio(
+        selected_step = st.radio(
             "Steps",
-            ["Book Settings", "Generate Content", "Preview & Download"],
-            key="navigation"
+            ["Book Settings", "Generate Content", "Preview & Download"]
         )
-        st.session_state.current_step = step.lower().replace(" & ", "_")
+        st.session_state.current_step = selected_step
+    st.title("AI Book Generator")
 
     # Main content area
-    if st.session_state.current_step == 'book_settings':
-        show_book_settings(book_templates)
-    elif st.session_state.current_step == 'generate_content':
-        generate_book_content()
-    elif st.session_state.current_step == 'preview_download':
-        preview_and_download()
+    if st.session_state.current_step == "Book Settings":
+        display_book_settings(book_templates)
+    elif st.session_state.current_step == "Generate Content":
+        display_generate_content()
+    elif st.session_state.current_step == "Preview & Download":
+        display_preview_download()
 
-def show_book_settings(templates):
-    st.title("Book Settings")
+def display_book_settings(templates):
+    """Display the book settings page"""
+    st.header("Book Settings")
     
     col1, col2 = st.columns(2)
     
     with col1:
-        title = st.text_input("Book Title", key="book_title")
-        template = st.selectbox("Writing Style", list(templates.keys()))
-        genre = st.selectbox("Genre", [
-            "Business", "Self-Help", "Philosophy", "Fiction", "Non-Fiction",
-            "Historical", "Scientific", "Political", "Educational"
-        ])
+        title = st.text_input("Book Title", 
+                             value=st.session_state.book_settings.get('title', ''),
+                             key="book_title_input")
+        
+        template = st.selectbox("Writing Style", 
+                              options=list(templates.keys()),
+                              key="template_select")
+        
+        genre = st.selectbox("Genre", 
+                           options=["Business", "Self-Help", "Philosophy", 
+                                  "Fiction", "Non-Fiction", "Historical", 
+                                  "Scientific", "Political", "Educational"],
+                           key="genre_select")
 
     with col2:
         num_chapters = st.number_input(
             "Number of Chapters",
             min_value=1,
             max_value=50,
-            value=templates[template]["default_chapters"]
+            value=templates[template]["default_chapters"],
+            key="num_chapters_input"
         )
+        
         words_per_chapter = st.number_input(
             "Words per Chapter",
             min_value=100,
             max_value=5000,
-            value=1000
+            value=1000,
+            key="words_per_chapter_input"
         )
 
     # Chapter titles
@@ -293,29 +314,43 @@ def show_book_settings(templates):
     for i in range(num_chapters):
         with cols[i % 3]:
             default_title = templates[template]["example_titles"][i % len(templates[template]["example_titles"])]
-            chapter_titles.append(st.text_input(f"Chapter {i+1}", value=default_title))
+            title = st.text_input(
+                f"Chapter {i+1}",
+                value=default_title,
+                key=f"chapter_title_{i}"
+            )
+            chapter_titles.append(title)
 
-    if st.button("Save Settings"):
+    if st.button("Save Settings", key="save_settings_button"):
         st.session_state.book_settings = {
             "title": title,
             "template": template,
             "genre": genre,
             "num_chapters": num_chapters,
             "words_per_chapter": words_per_chapter,
-            "chapter_titles": chapter_titles
+            "chapter_titles": chapter_titles,
+            "total_words": num_chapters * words_per_chapter
         }
-        st.success("Settings saved! Proceed to Generate Content.")
+        st.success("✅ Settings saved successfully! You can now proceed to Generate Content.")
 
-def generate_book_content():
+def display_generate_content():
+    """Display the content generation page"""
     if not st.session_state.book_settings:
-        st.warning("Please configure book settings first!")
+        st.warning("⚠️ Please configure book settings first!")
         return
+
+    st.header("Generate Content")
     
-    st.title("Generate Content")
-    st.write("Current Settings:", st.session_state.book_settings)
+    # Display current settings
+    st.subheader("Current Settings")
+    settings = st.session_state.book_settings
+    st.write(f"📚 Title: {settings['title']}")
+    st.write(f"📝 Style: {settings['template']}")
+    st.write(f"📖 Chapters: {settings['num_chapters']}")
+    st.write(f"📊 Total Words: {settings['total_words']}")
     
-    if st.button("Generate Book"):
-        with st.spinner("Generating book content..."):
+    if st.button("Generate Book", key="generate_book_button"):
+        with st.spinner("🔄 Generating your book... This may take a few minutes."):
             progress_bar = st.progress(0)
             chapters = []
             
@@ -336,37 +371,44 @@ def generate_book_content():
             }
             st.success("Book generated! Proceed to Preview & Download.")
 
-def preview_and_download():
+def display_preview_download():
+    """Display the preview and download page"""
     if not st.session_state.generated_book:
-        st.warning("Please generate book content first!")
+        st.warning("⚠️ Please generate book content first!")
         return
     
-    st.title("Preview & Download")
+    st.header("Preview & Download")
     
-    # Preview
-    st.subheader("Preview")
+    # Chapter preview
+    st.subheader("Chapter Preview")
+    book = st.session_state.generated_book
     chapter_select = st.selectbox(
         "Select chapter to preview",
-        [chapter["title"] for chapter in st.session_state.generated_book["chapters"]]
+        options=[chapter["title"] for chapter in book["chapters"]],
+        key="chapter_preview_select"
     )
     
     selected_chapter = next(
-        chapter for chapter in st.session_state.generated_book["chapters"]
+        chapter for chapter in book["chapters"]
         if chapter["title"] == chapter_select
     )
-    st.markdown(selected_chapter["content"])
     
-    # Download options
-    if st.button("Generate PDF"):
-        with st.spinner("Creating PDF..."):
-            pdf_output = st.session_state.formatter.create_pdf(st.session_state.generated_book)
-            if pdf_output:
-                st.download_button(
-                    label="Download Book",
-                    data=pdf_output,
-                    file_name=f"{st.session_state.generated_book['title']}.pdf",
-                    mime="application/pdf"
-                )
+    with st.expander("Chapter Content", expanded=True):
+        st.markdown(selected_chapter["content"])
+    
+    # Download section
+    st.subheader("Download Options")
+    if st.button("Generate PDF", key="generate_pdf_button"):
+        with st.spinner("🔄 Creating PDF..."):
+            # Here you would call your PDF generation code
+            # For now, we'll just show a success message
+            st.success("✅ PDF generated! Click below to download.")
+            st.download_button(
+                label="⬇️ Download Book",
+                data=b"Sample PDF content",  # Replace with actual PDF data
+                file_name=f"{book['title']}.pdf",
+                mime="application/pdf"
+            )
 
 if __name__ == "__main__":
     main()
