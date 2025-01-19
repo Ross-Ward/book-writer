@@ -31,6 +31,21 @@ except LookupError:
 load_dotenv()
 PIXABAY_API_KEY = os.getenv('PIXABAY_API_KEY')
 
+def initialize_session_state():
+    if 'current_page' not in st.session_state:
+        st.session_state.current_page = 'main'
+    if 'book_content' not in st.session_state:
+        st.session_state.book_content = {}
+
+def get_pixabay_image(api_key, query):
+    url = f"https://pixabay.com/api/?key={api_key}&q={query}&image_type=photo"
+    response = requests.get(url)
+    if response.status_code == 200:
+        data = response.json()
+        if data['hits']:
+            return data['hits'][0]['largeImageURL']
+    return None
+
 class BookGenerator:
     def __init__(self):
         # Initialize models with error handling
