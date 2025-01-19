@@ -199,9 +199,12 @@ class EnhancedBookGenerator:
             
         return '\n'.join(structured_content)
 
-class BookFormatter:
-    def __init__(self):
-        self.initialize_styles()
+class EnhancedPDFFormatter(FPDF):
+    def __init__(self, style: Dict):
+        super().__init__()
+        self.style = style
+        self.set_auto_page_break(auto=True, margin=15)
+        self.add_font('DejaVu', '', 'DejaVuSansCondensed.ttf', uni=True)
         
     def initialize_styles(self):
         """Initialize PDF styling templates"""
@@ -222,6 +225,25 @@ class BookFormatter:
             },
             # Add more styles as needed
         }
+
+    def chapter_title(self, title: str):
+        """Add formatted chapter title"""
+        self.set_font(*self.style["chapter_font"])
+        self.set_fill_color(240, 240, 240)
+        self.cell(0, 20, title, ln=True, fill=True)
+        self.ln(10)
+        
+    def chapter_body(self, content: str):
+        """Add formatted chapter content"""
+        self.set_font(*self.style["body_font"])
+        self.multi_cell(0, self.style["line_height"] * 10, content)
+        self.ln()
+        
+    def add_footer(self):
+        """Add page numbers and metadata"""
+        self.set_y(-15)
+        self.set_font("Arial", "I", 8)
+        self.cell(0, 10, f'Page {self.page_no()}', 0, 0, 'C')
 
     def create_pdf(self, book_content: Dict) -> BytesIO:
         """Create formatted PDF"""
@@ -256,13 +278,17 @@ class BookFormatter:
             return None
 
 def initialize_session_state():
-    """Initialize session state variables"""
+    """Initialize enhanced session state"""
     if 'book_settings' not in st.session_state:
         st.session_state.book_settings = {}
     if 'generated_book' not in st.session_state:
         st.session_state.generated_book = None
     if 'current_step' not in st.session_state:
         st.session_state.current_step = 'Book Settings'
+    if 'user_prompt' not in st.session_state:
+        st.session_state.user_prompt = ""
+    if 'author_name' not in st.session_state:
+        st.session_state.author_name = ""
 
 def main():
     st.set_page_config(page_title="AI Book Generator", layout="wide")
