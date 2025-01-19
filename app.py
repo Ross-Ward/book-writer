@@ -304,19 +304,6 @@ def initialize_session_state():
 def main():
     st.set_page_config(page_title="AI Book Generator", layout="wide")
 
-    initialize_session_state()
-    # Initialize session state
-    if 'book_generator' not in st.session_state:
-        st.session_state.book_generator = EnhancedBookGenerator()
-    if 'formatter' not in st.session_state:
-        st.session_state.formatter = BookFormatter()
-    if 'current_step' not in st.session_state:
-        st.session_state.current_step = 'settings'
-    if 'book_settings' not in st.session_state:
-        st.session_state.book_settings = {}
-    if 'generated_book' not in st.session_state:
-        st.session_state.generated_book = None
-
     # Book templates
     book_templates = {
         "48 Laws of Power Style": {
