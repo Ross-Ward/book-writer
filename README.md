@@ -1,3 +1,5 @@
+![book-writer](./public/banner.svg)
+
 ---
 title: Book Writer
 emoji: 🏆
