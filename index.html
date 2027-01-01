@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Book Writer</title>
+    <meta name="description" content="Plan, write and publish a book. Private, offline-first, no account." />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <link rel="icon" href="public/icon.svg" />
+    <link rel="stylesheet" href="css/app.css" />
+    <script type="module" src="js/app.js"></script>
+  </head>
+  <body>
+    <header id="bar"></header>
+    <main id="main"><p class="loading">Opening your library…</p></main>
+    <div id="toast" role="status"></div>
+    <dialog id="dialog"></dialog>
+  </body>
+</html>

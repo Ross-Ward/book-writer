@@ -1,0 +1,13 @@
+{
+  "name": "book-writer",
+  "version": "1.0.0",
+  "description": "A private, offline-first app for writing and publishing books. No account, no dependencies.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/core.test.mjs",
+    "test:browser": "node test/browser.mjs"
+  }
+}
