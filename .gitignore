@@ -12,3 +12,6 @@ results/
 
 # Local environments and generated artifacts
 backups/
+
+# Secrets: copy .env.example to .env
+.env
